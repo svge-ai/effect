@@ -1299,7 +1299,7 @@ export function isUint8Array(input: unknown): input is Uint8Array {
  * @since 2.0.0
  */
 export function isDate(input: unknown): input is Date {
-  return input instanceof Date
+  return typeof Date !== "undefined" && input instanceof Date
 }
 
 /**

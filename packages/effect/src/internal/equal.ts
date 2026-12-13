@@ -48,7 +48,7 @@ export const objectKind = (u: object): number =>
     (u instanceof DataView ? 7 : 6) :
     Object.getPrototypeOf(u) === Object.prototype ?
     0 :
-    u instanceof Date ?
+    typeof Date !== "undefined" && u instanceof Date ?
     1 :
     u instanceof RegExp ?
     2 :

@@ -164,7 +164,7 @@ export function format(input: unknown, options?: {
         output = !gap || v.length <= 1
           ? `[${v.map((x) => recur(x, d)).join(",")}]`
           : `[\n${ind(d + 1)}${v.map((x) => recur(x, d + 1)).join(",\n" + ind(d + 1))}\n${ind(d)}]`
-      } else if (v instanceof Date) {
+      } else if (typeof Date !== "undefined" && v instanceof Date) {
         output = formatDate(v)
       } else if (
         !options?.ignoreToString &&

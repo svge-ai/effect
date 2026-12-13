@@ -1,10 +1,12 @@
 import { assert } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
+import * as Formatter from "effect/Formatter"
 import * as Hash from "effect/Hash"
 import * as HashMap from "effect/HashMap"
 import * as Identity from "effect/Identity"
 import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
 import { describe, expect, it } from "vitest"
 
 class Key implements Equal.Equal, Hash.Hash {
@@ -20,6 +22,30 @@ class Key implements Equal.Equal, Hash.Hash {
 }
 
 describe("Equal.equals", () => {
+  it("compares, hashes and formats class instances in a realm without Date", () => {
+    // A locked-down realm may leave Date out; objectKind must not reach for it.
+    const g = globalThis as { Date?: DateConstructor }
+    const saved = g.Date
+    delete g.Date
+    try {
+      class Point {
+        constructor(readonly x: number) {}
+      }
+      assert.isTrue(Equal.equals(Option.some(1), Option.some(1)))
+      assert.isFalse(Equal.equals(Option.some(1), Option.some(2)))
+      assert.isTrue(Equal.equals(new Point(1), new Point(1)))
+      assert.isFalse(Equal.equals(new Point(1), new Point(2)))
+      assert.strictEqual(Hash.hash(Option.some(1)), Hash.hash(Option.some(1)))
+      assert.strictEqual(typeof Hash.hash(new Point(1)), "number")
+      // The same guard everywhere a value of any kind is checked against Date.
+      assert.isFalse(Predicate.isDate(new Point(1)))
+      assert.strictEqual(typeof Formatter.format(new Point(1)), "string")
+      assert.strictEqual(typeof Formatter.format(Option.some(1)), "string")
+    } finally {
+      g.Date = saved
+    }
+  })
+
   it("does not cache an equality found through a provisional circular pair", () => {
     interface Child {
       parent?: Parent

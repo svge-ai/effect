@@ -2179,7 +2179,7 @@ export const structural = (
   if (value === null) return null
   if (Redacted.isRedacted(value)) return { "~redacted": true }
   if (seen.has(value)) return { "~unserialisable": "cycle" }
-  if (value instanceof Date) {
+  if (typeof Date !== "undefined" && value instanceof Date) {
     return Number.isNaN(value.getTime())
       ? { "~unserialisable": "Date" }
       : value.toISOString()

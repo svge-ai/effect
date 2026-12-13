@@ -2169,7 +2169,7 @@ const materialize = (
   }
   // `instanceof` only walks the prototypes; the slot check then tells a built-in object from a `Proxy` or an
   // object made from its prototype, which are copied as records.
-  if (u instanceof Date && hasSlot(dateTime, u)) {
+  if (dateTime !== undefined && u instanceof Date && hasSlot(dateTime, u)) {
     return new Date(dateTime.call(u))
   }
   if (u instanceof RegExp && hasSlot(regExpSource, u)) {
@@ -2252,7 +2252,7 @@ const arrayBufferLength = getter(ArrayBuffer.prototype, "byteLength")
 const sharedArrayBufferLength = typeof SharedArrayBuffer === "undefined"
   ? undefined
   : getter(SharedArrayBuffer.prototype, "byteLength")
-const dateTime: Intrinsic = Date.prototype.getTime
+const dateTime: Intrinsic | undefined = typeof Date === "undefined" ? undefined : Date.prototype.getTime
 const regExpSource = getter(RegExp.prototype, "source")
 // Each flag on its own: the `flags` getter reads them through the object.
 const regExpFlagGetters = (
