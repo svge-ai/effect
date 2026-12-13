@@ -26,6 +26,10 @@ What the same search found and left alone, because it is reached only by asking 
 
 **Tests that fail here and on upstream's tag alike.** In this machine's environment, four tests fail on `effect@4.2.0` itself as they do with this change, and are accepted as environmental: three in `packages/effect/test/cli/completions/completions.test.ts` ("Bash completions": "completes paths containing spaces as one argument", "keeps an expandable or quoted directory as typed", "completes subcommand names containing a colon"), which depend on the machine's bash and readline, and one in `packages/ui/devtools/test/DevToolsServer.test.ts` ("refuses browser origins on /mcp and foreign origins on the WebSocket routes").
 
+## Releases
+
+`.github/workflows/svge-effect-release.yml`, on `svge-main` only, builds `packages/effect` at a full commit SHA on `svge-main`, runs the package's tests and packs it, then attaches the tarball to a GitHub release named `effect-v<version>-svge.<sha>`, with its sha512 and sha256. It is run by hand, and a release is never replaced. Node and pnpm are fetched by the workflow and checked against digests written in it, because the organization allows only inline steps or its own copies of actions. A project pins the release's tarball by URL, with its sha512 in its lockfile.
+
 ## Moving to a later upstream point
 
 ```sh

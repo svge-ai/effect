@@ -1,0 +1,227 @@
+# SVGE-only workflow. Keep this file on svge-main.
+# Builds packages/effect at one full commit sha on svge-main, runs its tests,
+# and attaches the packed tarball to a GitHub release, so a project can depend
+# on the tarball's URL with its sha512 in a lockfile. Run by hand only: a new
+# release is a decision, never a side effect of the upstream sync.
+#
+# Two jobs. `build` installs, builds and tests the package with no permissions
+# at all, and uploads the tarball. `release` runs nothing from the repository:
+# it fetches that artifact, checks the tarball's name, version and digests
+# itself, and only then uses the token that can write.
+
+name: Release effect
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full 40-character commit sha on svge-main to build (in practice svge-main's head)"
+        required: true
+        type: string
+      dry_run:
+        description: "Build and test only; do not create the release"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: svge-effect-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, test and pack effect
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions: {}
+    env:
+      # The Node and pnpm the repository's own CI uses (.github/actions/setup and package.json's packageManager),
+      # each fetched and checked against a digest written here.
+      NODE_VERSION: "26.12.1"
+      NODE_SHA256: "6170b2d474e1c626f43cff3adc118df9fe3b573258a4fc3d850c8dbc6b079bbd"
+      PNPM_VERSION: "11.20.0"
+      PNPM_INTEGRITY: "sha512-mm8zCpW2ZEbqCI+vFSFAWooB8H/ecSTMmVjf7VLUu0NnN+ZbCPhfN7Rvy6N1CSVYrFEmK4FoRLIvY0Bu0Wa/7g=="
+    steps:
+      - name: Refuse any repository, ref or sha other than expected
+        env:
+          SHA: ${{ github.event.inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REPOSITORY" != "svge-ai/effect" ] || [ "$GITHUB_REF" != "refs/heads/svge-main" ]; then
+            echo "::error::Refusing to run from ${GITHUB_REPOSITORY} ${GITHUB_REF}. This workflow runs from refs/heads/svge-main only."
+            exit 1
+          fi
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The sha must be a full 40-character lowercase commit sha"
+            exit 1
+          fi
+
+      # No `uses:` action. The organization allows inline steps or
+      # svge-ai-owned actions pinned by full sha; none is needed here. The
+      # source is fetched with anonymous git and no credentials are stored.
+      - name: Fetch svge-main and check out the sha
+        env:
+          SHA: ${{ github.event.inputs.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_NOSYSTEM: "1"
+        run: |
+          set -euo pipefail
+          if [ -z "${GITHUB_WORKSPACE}" ] || [ "${GITHUB_WORKSPACE}" = "/" ]; then
+            echo "::error::Refusing to initialize ${GITHUB_WORKSPACE:-<empty>}"
+            exit 1
+          fi
+          empty_gitconfig="$(mktemp)"
+          export GIT_CONFIG_GLOBAL="$empty_gitconfig"
+          cd "${GITHUB_WORKSPACE}"
+          rm -rf .git
+          git init --quiet .
+          git remote add origin https://github.com/svge-ai/effect.git
+          git fetch --no-tags --filter=blob:none origin refs/heads/svge-main:refs/remotes/origin/svge-main
+          if ! git merge-base --is-ancestor "$SHA" refs/remotes/origin/svge-main; then
+            echo "::error::${SHA} is not on svge-main"
+            exit 1
+          fi
+          # GitHub refuses a release (403 from GITHUB_TOKEN) whose target adds or changes anything under
+          # .github/workflows/ relative to the default branch: that would need a workflows permission this token never
+          # has. So the sha's workflows must be svge-main's own, which in practice means svge-main's head.
+          if ! git diff --quiet "$SHA" refs/remotes/origin/svge-main -- .github/workflows; then
+            echo "::error::${SHA}'s .github/workflows differs from svge-main's, so GitHub would refuse the release; use svge-main's head"
+            exit 1
+          fi
+          git checkout --quiet --detach "$SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
+
+      # No setup action: svge-ai has no copy of actions/setup-node or pnpm/action-setup, and the organization allows
+      # only inline steps or svge-ai's own actions pinned by full sha. Node comes from nodejs.org and pnpm from the
+      # npm registry, each checked against the digest above before it is used.
+      - name: Install Node and pnpm
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          tarball="node-v${NODE_VERSION}-linux-x64.tar.xz"
+          curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/${tarball}"
+          echo "${NODE_SHA256}  ${tarball}" | sha256sum -c -
+          mkdir -p node && tar -xJf "$tarball" -C node --strip-components=1
+          echo "${RUNNER_TEMP}/node/bin" >> "$GITHUB_PATH"
+          export PATH="${RUNNER_TEMP}/node/bin:${PATH}"
+          node --version
+          curl -fsSLo pnpm.tgz "https://registry.npmjs.org/pnpm/-/pnpm-${PNPM_VERSION}.tgz"
+          got="sha512-$(openssl dgst -sha512 -binary pnpm.tgz | base64 -w0)"
+          [ "$got" = "$PNPM_INTEGRITY" ] || { echo "::error::pnpm ${PNPM_VERSION}'s digest is ${got}, not ${PNPM_INTEGRITY}"; exit 1; }
+          npm install --global --no-audit --no-fund ./pnpm.tgz
+          pnpm --version
+
+      # Install scripts stay on, unlike the ses release: the repository's own `prepare` step patches its TypeScript,
+      # which the build needs. They are the repository's own, from its lockfile, at the checked sha, in a job with no
+      # permissions.
+      - name: Install
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+
+      - name: Build and test effect
+        run: |
+          set -euo pipefail
+          (cd packages/effect && pnpm build)
+          pnpm vitest run --project effect
+
+      - name: Pack
+        id: pack
+        working-directory: packages/effect
+        env:
+          SHA: ${{ github.event.inputs.sha }}
+        run: |
+          set -euo pipefail
+          base="$(node -p "require('./package.json').version")"
+          version="${base}-svge.${SHA:0:12}"
+          npm pkg set version="$version"
+          mkdir -p "${RUNNER_TEMP}/release"
+          # pnpm pack applies the package's publishConfig, so the tarball's exports point at dist/, as npm's do.
+          pnpm pack --pack-destination "${RUNNER_TEMP}/release"
+          out="${RUNNER_TEMP}/release/effect-${version}.tgz"
+          test -f "$out"
+          integrity="sha512-$(openssl dgst -sha512 -binary "$out" | base64 -w0)"
+          sha256="$(sha256sum "$out" | cut -d' ' -f1)"
+          echo "Packed $(basename "$out"): $integrity, sha256 $sha256"
+
+      - uses: svge-ai/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: effect-release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Release effect
+    needs: build
+    if: github.event.inputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # contents: write creates the release and its tag; actions: read fetches
+    # the build's artifact. No pull-request, secret or id-token access.
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Fetch the build's tarball and check it
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REPOSITORY" != "svge-ai/effect" ] || [ "$GITHUB_REF" != "refs/heads/svge-main" ] || [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Refusing to release from ${GITHUB_REPOSITORY} ${GITHUB_REF} at ${SHA}"
+            exit 1
+          fi
+          cd "$RUNNER_TEMP"
+          id=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+            | jq -r '.artifacts[] | select(.name == "effect-release") | .id')
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::No effect-release artifact in this run"; exit 1; }
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o artifact.zip "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip"
+          mkdir out && unzip -q artifact.zip -d out
+          files=(out/*)
+          [ "${#files[@]}" -eq 1 ] || { echo "::error::Expected one tarball, found ${#files[@]} files"; exit 1; }
+          file="${files[0]}"
+          [[ "$(basename "$file")" =~ ^effect-[0-9]+\.[0-9]+\.[0-9]+-svge\.${SHA:0:12}\.tgz$ ]] || { echo "::error::Unexpected file $(basename "$file")"; exit 1; }
+          meta=$(tar -xzOf "$file" package/package.json)
+          name=$(jq -r .name <<< "$meta"); version=$(jq -r .version <<< "$meta")
+          [ "$name" = "effect" ] || { echo "::error::The tarball's package is ${name}, not effect"; exit 1; }
+          [ "$(basename "$file")" = "effect-${version}.tgz" ] || { echo "::error::The tarball's version ${version} does not match its name"; exit 1; }
+          integrity="sha512-$(openssl dgst -sha512 -binary "$file" | base64 -w0)"
+          sha256="$(sha256sum "$file" | cut -d' ' -f1)"
+          printf '%s  %s\n' "$sha256" "$(basename "$file")" > SHA256SUMS
+          printf '%s\n' "$integrity" > INTEGRITY
+          {
+            echo "version=$version"
+            echo "file=$RUNNER_TEMP/$file"
+            echo "integrity=$integrity"
+            echo "sha256=$sha256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.inputs.sha }}
+          VERSION: ${{ steps.check.outputs.version }}
+          FILE: ${{ steps.check.outputs.file }}
+          INTEGRITY: ${{ steps.check.outputs.integrity }}
+          SHA256: ${{ steps.check.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          tag="effect-v${VERSION}"
+          # Only a 404 means the tag is free; a release found stops the run, and so does any other answer (a 403, a
+          # network error), which says nothing either way.
+          if out=$(gh api "repos/svge-ai/effect/releases/tags/${tag}" 2>&1); then
+            echo "::error::Release ${tag} already exists. A release is never replaced."
+            exit 1
+          elif ! grep -q '(HTTP 404)' <<< "$out"; then
+            echo "::error::Could not tell whether release ${tag} exists: ${out}"
+            exit 1
+          fi
+          notes="$(printf 'packages/effect built from svge-main at %s.\n\n- file: %s\n- sha512 (npm integrity): %s\n- sha256: %s\n\nBuilt (pnpm build), tested (vitest, the effect project) and packed (pnpm pack) by .github/workflows/svge-effect-release.yml.\n' "$SHA" "$(basename "$FILE")" "$INTEGRITY" "$SHA256")"
+          gh release create "$tag" --repo svge-ai/effect --target "$SHA" --title "effect ${VERSION}" --notes "$notes" \
+            "$FILE" "${RUNNER_TEMP}/SHA256SUMS" "${RUNNER_TEMP}/INTEGRITY"
+          echo "Released ${tag}: https://github.com/svge-ai/effect/releases/download/${tag}/$(basename "$FILE")"
