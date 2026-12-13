@@ -21,7 +21,7 @@ import * as domHost from "./domHost.ts"
 import * as Executor from "./executor.ts"
 import { inline } from "./fork.ts"
 import * as heads from "./heads.ts"
-import type * as hydrateRun from "./hydrateRun.ts"
+import * as hydrateRun from "./hydrateRun.ts"
 import * as Kernel from "./kernel.ts"
 import * as lazy from "./lazy.ts"
 import * as messageLog from "./messageLog.ts"
@@ -502,11 +502,48 @@ export const mount = (
         props,
         container,
         fromRenderer,
-        Context.get(ctx, services.Renderer).host.hot === true
-          ? { ...options, hot: hotSessions.openHost() }
-          : options
+        withState(
+          Context.get(ctx, services.Renderer).host.hot === true
+            ? { ...options, hot: hotSessions.openHost() }
+            : options
+        )
       ))
   )
+
+/** A `state` from `Renderer.mount`'s options becomes the hydration that restores it, with no nodes to adopt. */
+const withState = (options: Options | undefined): Options | undefined => {
+  const state = (options as { readonly state?: Renderer.State | undefined } | undefined)?.state
+  return state === undefined || options?.hydrate !== undefined
+    ? options
+    : { ...options, hydrate: hydrateRun.hydrating(state) }
+}
+
+const discard: services.ServerSink = {
+  text: () => {},
+  open: () => {},
+  close: () => {},
+  enter: () => {},
+  leave: () => {}
+}
+
+/**
+ * The state of a mounted tree, as a server render ships it: each instance's
+ * Model and query results, encoded with its Schemas, keyed by its path.
+ *
+ * @internal
+ */
+export const snapshot = (root: Renderer.Root<any, any, any>): Effect.Effect<Renderer.State> =>
+  Effect.suspend(() => {
+    const instance = (root as unknown as Root).instance as unknown as Kernel.Instance
+    return serialize.write(
+      serialize.snapshot(instance, new Set()),
+      {},
+      Context.empty() as Context.Context<any>,
+      false,
+      discard,
+      undefined
+    )
+  })
 
 /**
  * Takes resolved props: `BrowserHost.mountRoot` runs a props Effect before

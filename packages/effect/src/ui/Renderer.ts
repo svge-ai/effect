@@ -950,6 +950,11 @@ export type HostOf<V> = [V] extends [never] ? never
  * @stability unstable
  * @category constructors
  * @since 4.2.0
+ * `state` mounts the tree as it was when `snapshot` took it: each instance
+ * whose path the state holds starts from its saved Model instead of `init`'s,
+ * and an instance whose saved state doesn't decode starts from `init`, as in
+ * hydration. Nothing is adopted from the container. As in hydration, a
+ * restored instance's `init` Commands still run.
  */
 export const mount: <
   Name extends string,
@@ -976,12 +981,34 @@ export const mount: <
     readonly query?: QueryOptions | undefined
     readonly head?: boolean | undefined
     readonly onEmit?: ((event: Events) => void) | undefined
+    readonly state?: State | undefined
   }
 ) => Effect.Effect<
   Root<Model, Msg, Props>,
   never,
   R | RF | RP | HostOf<V> | Renderer | Scope.Scope
 > = runtime.mount as any
+
+/**
+ * The state of a mounted tree: each instance's Model (and query results),
+ * encoded with its Schemas and keyed by its path, in the shape a server
+ * render ships.
+ *
+ * **When to use**
+ *
+ * Use to save a tree and mount it again later where it left off, on any host:
+ * pass the state to `mount` as `state`.
+ *
+ * **Details**
+ *
+ * An instance whose Model or query Schemas hold a `Schema.Redacted` isn't in
+ * the state, nor is the subtree below it; `mount` builds them from `init`.
+ *
+ * @stability unstable
+ * @category utils
+ * @since 4.2.1
+ */
+export const snapshot: <Model, Msg, Props>(root: Root<Model, Msg, Props>) => Effect.Effect<State> = runtime.snapshot
 
 /**
  * Cache-wide options for the query cache a mount owns. The app never
