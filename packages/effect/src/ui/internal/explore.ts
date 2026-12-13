@@ -122,9 +122,9 @@ const same = (
  * without running a getter, and any other object by reference.
  */
 const hashOf = (value: unknown, depth: number): number => {
-  if (typeof value === "function") return Hash.random(value)
+  if (typeof value === "function") return Hash.identity(value)
   if (typeof value !== "object" || value === null) return Hash.hash(value)
-  if (!isPlain(value)) return Hash.random(value)
+  if (!isPlain(value)) return Hash.identity(value)
   let h = Hash.number(Array.isArray(value) ? 1 : 2)
   if (depth === 0) return h
   for (const key of Object.keys(value)) {

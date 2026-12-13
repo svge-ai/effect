@@ -333,7 +333,7 @@ const ScriptProto = {
     return this === that
   },
   [Hash.symbol](): number {
-    return Hash.random(this)
+    return Hash.identity(this)
   }
 }
 

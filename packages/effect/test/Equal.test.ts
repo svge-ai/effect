@@ -1,9 +1,11 @@
 import { assert } from "@effect/vitest"
+import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Hash from "effect/Hash"
 import * as HashMap from "effect/HashMap"
+import * as Identity from "effect/Identity"
 import * as Option from "effect/Option"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
 class Key implements Equal.Equal, Hash.Hash {
   constructor(readonly group: string) {}
@@ -1154,13 +1156,15 @@ describe("Equal.equals", () => {
       assert.notStrictEqual(structuralHash, 0)
       assert.strictEqual(Hash.hash(obj), structuralHash)
 
-      const random = vi.spyOn(Math, "random").mockReturnValue(0)
-      try {
-        Equal.byReferenceUnsafe(obj)
-        assert.strictEqual(Hash.hash(obj), 0)
-      } finally {
-        random.mockRestore()
-      }
+      // The identity comes from the Identity source, here one that always gives 0.
+      const source: Identity.Identity = { nextUnsafe: () => 0 }
+      Effect.runSync(
+        Effect.sync(() => {
+          Equal.byReferenceUnsafe(obj)
+          assert.strictEqual(Hash.hash(obj), 0)
+        }).pipe(Effect.provideService(Identity.Identity, source))
+      )
+      assert.strictEqual(Hash.hash(obj), 0)
     })
 
     it("should allow objects to opt out of structural equality without proxy", () => {

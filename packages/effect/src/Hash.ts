@@ -23,6 +23,7 @@ import {
   toBytes
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
+import { currentFiberTypeId } from "./Redactable.ts"
 
 /**
  * Defines the unique identifier used to identify objects that implement the Hash interface.
@@ -137,7 +138,7 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
         return string((self as any as RegExp).toString())
       } else {
         if (byReferenceInstances.has(self)) {
-          return random(self)
+          return identity(self)
         }
         const cached = hashCache.get(self)
         if (cached !== undefined) {
@@ -154,10 +155,10 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
           if (isHash(self)) {
             h = (self as Hash)[symbol]()
           } else if (typeof self === "function") {
-            h = random(self)
+            h = identity(self)
           } else if (kind >= 7) {
             const bytes = toBytes(self as any, kind)
-            h = bytes === undefined ? random(self) : hashIndexed(bytes)
+            h = bytes === undefined ? identity(self) : hashIndexed(bytes)
           } else if (kind >= 5) {
             h = hashIndexed(self as any)
           } else if (kind === 3) {
@@ -528,4 +529,39 @@ const hashMapEntry = ([k, v]: [unknown, unknown]) => combineDataFirst(hash(k), h
 const hashSetElement = (element: unknown) => combineDataFirst(setSeed, hash(element))
 
 const randomHashCache = new WeakMap<any, number>()
+
+/** @internal */
+export const identityKey = "effect/Identity"
+
+/** @internal */
+export const makeIdentityCounter = (): { nextUnsafe(): number } => {
+  let n = 0
+  return {
+    // Each value of the counter, spread over the 32-bit range by a
+    // multiplicative hash: distinct for 2^32 identities, and the same in every run.
+    nextUnsafe: () => Math.imul(++n, 0x9e3779b1)
+  }
+}
+
+/** @internal */
+export const defaultIdentity = makeIdentityCounter()
+
+const identityHashCache = new WeakMap<any, number>()
+
+/**
+ * The hash of an object by its identity, from the running fiber's `Identity`
+ * service (read from its context, since `Context` imports this module), or
+ * from the default counter outside any fiber. Cached for the object's lifetime.
+ *
+ * @internal
+ */
+export const identity = (self: object): number => {
+  let h = identityHashCache.get(self)
+  if (h === undefined) {
+    const source: { nextUnsafe(): number } =
+      (globalThis as any)[currentFiberTypeId]?.context?.mapUnsafe.get(identityKey) ?? defaultIdentity
+    identityHashCache.set(self, h = optimize(source.nextUnsafe()))
+  }
+  return h
+}
 const visitedObjects = new WeakSet<object>()

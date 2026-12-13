@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Chunk, Equal, Graph, Hash, HashMap, HashSet, Trie } from "effect"
+import { Chunk, Effect, Equal, Graph, Hash, HashMap, HashSet, Identity, Trie } from "effect"
 
 const range = (length: number): ReadonlyArray<number> => Array.from({ length }, (_, index) => index)
 
@@ -58,6 +58,66 @@ const twoNodeGraph = (type: Graph.Kind, first: number, second: number) =>
   })
 
 describe("Hash", () => {
+  describe("identity", () => {
+    // Functions hash by identity.
+    const fresh = () => Array.from({ length: 100 }, () => Hash.hash(() => {}))
+    const withCounter = <A>(f: () => A): A =>
+      Effect.runSync(Effect.sync(f).pipe(Effect.provideService(Identity.Identity, Identity.makeCounter())))
+
+    it("gives distinct objects distinct hashes, and an object the same hash each time", () => {
+      const objects = range(1000).map(() => () => {})
+      const hashes = objects.map(Hash.hash)
+      assert.deepStrictEqual(objects.map(Hash.hash), hashes)
+      assert.strictEqual(new Set(hashes).size, objects.length)
+    })
+
+    it("takes its values from the provided Identity", () => {
+      const source: Identity.Identity = { nextUnsafe: () => 7 }
+      const f = () => {}
+      const h = Effect.runSync(Effect.sync(() => Hash.hash(f)).pipe(Effect.provideService(Identity.Identity, source)))
+      assert.strictEqual(h, 7)
+      assert.strictEqual(Hash.hash(f), 7)
+    })
+
+    it("gives the same hashes for the same objects in the same order with a fresh counter", () => {
+      const first = withCounter(fresh)
+      assert.deepStrictEqual(withCounter(fresh), first)
+      assert.strictEqual(new Set(first).size, first.length)
+    })
+
+    it("never calls Math.random, inside a fiber or outside one", () => {
+      const original = Math.random
+      Math.random = () => {
+        throw new Error("Math.random called")
+      }
+      try {
+        fresh()
+        withCounter(fresh)
+        Effect.runSync(Effect.sync(fresh))
+      } finally {
+        Math.random = original
+      }
+    })
+
+    it("Identity.gen takes the next identity from the source", () => {
+      const ids = Effect.runSync(
+        Effect.all([Identity.gen, Identity.gen]).pipe(Effect.provideService(Identity.Identity, Identity.makeCounter()))
+      )
+      const counter = Identity.makeCounter()
+      assert.deepStrictEqual(ids, [counter.nextUnsafe(), counter.nextUnsafe()])
+    })
+
+    it("leaves Hash.random random", () => {
+      const original = Math.random
+      Math.random = () => 0.5
+      try {
+        assert.strictEqual(Hash.random({}), Hash.optimize((0.5 * 0x100000000) | 0))
+      } finally {
+        Math.random = original
+      }
+    })
+  })
+
   describe("collision resistance", () => {
     it("does not collide for a 100 by 100 grid of arrays", () => {
       assertNoHashCollisions(grid(100, (i, j) => [i, j]))

@@ -333,6 +333,12 @@ export * as HashSet from "./HashSet.ts"
 export * as HKT from "./HKT.ts"
 
 /**
+ * @stability unstable
+ * @since 4.2.1
+ */
+export * as Identity from "./Identity.ts"
+
+/**
  * @stability experimental
  * @since 4.0.0
  */
