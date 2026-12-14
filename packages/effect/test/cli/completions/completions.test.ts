@@ -157,6 +157,9 @@ const linesWith = (script: string, needle: string): string =>
 const scriptArgs = (command: string): Array<string> =>
   process.platform === "linux" ? ["-qec", command, "/dev/null"] : ["-q", "/dev/null", ...command.split(" ")]
 
+// The replays below run Bash and PowerShell with spawnSync and execFileSync, which block the event loop for as long
+// as the shell takes to start. The repository runs tests concurrently, so a blocked replay would count against the
+// timeout of every test started beside it, in any suite of this file. So no suite here runs concurrently.
 const hasReadline = spawnSync("bash", ["--noprofile", "--norc", "-c", "compgen -W x"]).status === 0 &&
   spawnSync("script", scriptArgs("bash --noprofile --norc -c true")).status === 0
 
@@ -201,7 +204,7 @@ const replayBashCompletion = (
 // Bash completions
 // ---------------------------------------------------------------------------
 
-describe("Bash completions", () => {
+describe("Bash completions", { concurrent: false }, () => {
   it("completes the active positional argument instead of always using the first", () => {
     const descriptor: Completions.CommandDescriptor = {
       name: "tool",
@@ -453,7 +456,7 @@ describe("Bash completions", () => {
 // Zsh completions
 // ---------------------------------------------------------------------------
 
-describe("Zsh completions", () => {
+describe("Zsh completions", { concurrent: false }, () => {
   it("generates _arguments specs for flags", () => {
     const desc = fromCommand(simpleCmd)
     const script = Zsh.generate("greet", desc)
@@ -627,7 +630,7 @@ describe("Zsh completions", () => {
 // Fish completions
 // ---------------------------------------------------------------------------
 
-describe("Fish completions", () => {
+describe("Fish completions", { concurrent: false }, () => {
   it("scopes nested completions by the full command path", () => {
     const descriptor: Completions.CommandDescriptor = {
       name: "tool",
@@ -858,7 +861,7 @@ describe("Fish completions", () => {
 // PowerShell completions
 // ---------------------------------------------------------------------------
 
-describe("PowerShell completions", () => {
+describe("PowerShell completions", { concurrent: false }, () => {
   it("registers a native completer with a context per subcommand path", () => {
     const script = PowerShell.generate("top", fromCommand(nested3Levels))
     assert.include(script, `Register-ArgumentCompleter -Native -CommandName 'top'`)
@@ -955,7 +958,7 @@ describe("PowerShell completions", () => {
 // Completions dispatcher
 // ---------------------------------------------------------------------------
 
-describe("Completions", () => {
+describe("Completions", { concurrent: false }, () => {
   it("dispatches to bash generator", () => {
     const desc = fromCommand(simpleCmd)
     const script = Completions.generate("greet", "bash", desc)
@@ -1004,7 +1007,7 @@ describe("Completions", () => {
 // Integration tests with ComprehensiveCli
 // ---------------------------------------------------------------------------
 
-describe("Completions integration", () => {
+describe("Completions integration", { concurrent: false }, () => {
   it("generates valid bash script for ComprehensiveCli", () => {
     const desc = fromCommand(ComprehensiveCli)
     const script = Bash.generate("mycli", desc)
@@ -1105,7 +1108,7 @@ describe("Completions integration", () => {
   })
 })
 
-describe("Flags with an optional value", () => {
+describe("Flags with an optional value", { concurrent: false }, () => {
   it("do not take the next word as the flag value", () => {
     const descriptor = fromCommand(Command.make("app", {
       watch: Flag.Literals("watch", ["first-failure", "until-done"]).pipe(
@@ -1151,7 +1154,7 @@ const replayPowerShell = (descriptor: Completions.CommandDescriptor, line: strin
   }
 }
 
-describe("Boolean flags with a custom or disabled negation", () => {
+describe("Boolean flags with a custom or disabled negation", { concurrent: false }, () => {
   it("advertise the configured negation name and never the default --no-<flag> form", () => {
     const descriptor = fromCommand(Command.make("app", {
       unsafe: Flag.Boolean("unsafe").pipe(
@@ -1187,7 +1190,7 @@ describe("Boolean flags with a custom or disabled negation", () => {
   }, 20_000)
 })
 
-describe("Repeatable flags", () => {
+describe("Repeatable flags", { concurrent: false }, () => {
   const descriptor = Completions.fromCommand(Command.make("app", {
     tag: Flag.String("tag").pipe(Flag.withAlias("t"), Flag.atLeast(1)),
     pair: Flag.String("pair").pipe(Flag.between(1, 2)),
